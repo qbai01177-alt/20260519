@@ -1,84 +1,88 @@
-// ====== 【第一段：少女風變數與設定】 (放在最上方) ======
+// ==========================================
+// 1. 遊戲分數與狀態變數 (粉嫩少女風)
+// ==========================================
 let capture;
 let playerScore = 0;
 let computerScore = 0;
 let winThreshold = 3;
 
-// 新增少女風狀態與貼圖控制
-let gameState = "WAITING";
-let showPKResult = false;
-let pkResultTimer = 0;
-let lastRoundResult = ""; // WIN, LOSE, TIE
-
-// 模擬 ml5.js 的手勢 (正式接相機時替換)
-let playerHandPose = "none";
-let detectionStartTime = 0;
-let confirmedPose = "";
+let gameState = "WAITING"; // WAITING, COUNTDOWN, PK_RESULT, GAMEOVER
+let playerChoice = "";
+let computerChoice = "";
+let roundResult = ""; // WIN, LOSE, TIE
+let resultTimer = 0;
 
 function setup() {
+  // 建立全螢幕畫布
   createCanvas(windowWidth, windowHeight);
   
-  // 初始化全螢幕相機
+  // 初始化相機
   capture = createCapture(VIDEO);
-  capture.size(windowWidth, windowHeight);
-  capture.hide();
-  
-  // 初始化 AI 模型... (ml5.js)
+  capture.size(640, 480); // 固定相機捕捉比例，等一下置中放大
+  capture.hide(); // 隱藏原本網頁底下的醜醜視訊框
 }
 
 function draw() {
-  // ====== 【第二段：全螢幕相機在中間】 ======
+  background(255, 240, 245); // 浪漫輕粉色背景
+
+  // ==========================================
+  // 2. 鏡頭置中 + 鏡像翻轉 (解決相反問題)
+  // ==========================================
   push();
+  // 將坐標系移動到畫面正中間
+  translate(width / 2, height / 2);
+  // 關鍵：將 X 軸乘以 -1，達成水平翻轉（像照鏡子一樣自然）
+  scale(-1, 1); 
+  
+  // 計算全螢幕等比例放大的寬高
+  let videoScale = max(width / capture.width, height / capture.height);
+  let vW = capture.width * videoScale;
+  let vH = capture.height * videoScale;
+  
+  // 加一層粉紫色夢幻濾鏡 (R, G, B)
+  tint(255, 200, 240); 
+  
+  // 繪製相機畫面 (因為前面 translate 了，這裡要在中心點 0,0 繪製)
   imageMode(CENTER);
-  translate(width/2, height/2); // 相機畫面置中
-  
-  // === 優化 1：馬卡龍色濾鏡 ===
-  // 給相機畫面加上一層夢幻的粉紫濾鏡
-  tint(255, 200, 255); 
-  image(capture, 0, 0, width, height); 
+  image(capture, 0, 0, vW, vH);
   pop();
+
+  // ==========================================
+  // 3. 遊戲 UI 與機制繪製
+  // ==========================================
+  // 畫一層淡淡的漸層半透明遮罩，讓文字更清楚
+  drawDreamyMask();
   
-  // 遊戲邏輯與 UI 繪製
-  gameFlow(); 
-}
-
-// ====== 【核心邏輯與 UI 繪製】 (放在最下方) ======
-function gameFlow() {
-  // === 優化 2：夢幻背景漸層 ===
-  // 即使有全螢幕相機，底部也可以鋪上一層淡淡的漸層
-  drawDreamyGradient();
-
-  // === 優化 3：愛心計分板 (Scoreboard) ===
+  // 畫愛心計分板
   drawHeartScoreboard();
 
-  // 遊戲狀態邏輯
+  // 根據不同狀態跑機制
   switch (gameState) {
     case "WAITING":
-      drawPromptText("請比出你的手勢 ✨", color(255, 100, 200));
+      drawPromptText("✨ 點擊畫面 模擬出拳 ✨\n(等接上 AI 後就會自動辨識喔！)", color(255, 80, 150), 32);
       break;
       
     case "COUNTDOWN":
-      let countdown = floor(3 - (millis() - detectionStartTime) / 1000);
-      drawCountdownUI(countdown); // 顯示雲朵數字
+      // 模擬 3 秒倒數效果
+      let elapsedTime = (millis() - resultTimer) / 1000;
+      let countdown = 3 - floor(elapsedTime);
+      
+      if (countdown > 0) {
+        drawPromptText(`維持住手勢！ ${countdown} 💖`, color(255, 50, 120), 50);
+      } else {
+        // 倒數完畢，自動執行 PK
+        executePK();
+      }
       break;
       
     case "PK_RESULT":
-      if (!showPKResult) {
-        generatePKResult(); // 產生勝負邏輯
-        showPKResult = true;
-        pkResultTimer = millis();
-      }
+      drawPKResultUI();
       
-      // === 優化 4：飛舞的愛心得分貼圖 ===
-      drawDreamyPKResult();
-      
-      // 結果秀 3 秒後回到等待狀態
-      if (millis() - pkResultTimer > 3000) {
-        // 檢查最終勝負
+      // 顯示 3 秒後看要下一局還是結束
+      if (millis() - resultTimer > 3000) {
         if (playerScore >= winThreshold || computerScore >= winThreshold) {
           gameState = "GAMEOVER";
         } else {
-          showPKResult = false;
           gameState = "WAITING";
         }
       }
@@ -90,153 +94,177 @@ function gameFlow() {
   }
 }
 
-// --- 少女風 UI 繪製函數 ---
-
-// 1. 夢幻背景漸層
-function drawDreamyGradient() {
-  let c1 = color(255, 220, 240, 100); // 浪漫粉
-  let c2 = color(230, 210, 255, 100); // 棉花糖紫
-  for (let y = 0; y < height; y++) {
-    let n = map(y, 0, height, 0, 1);
-    let newc = lerpColor(c1, c2, n);
-    stroke(newc);
-    line(0, y, width, y);
-  }
-}
-
-// 2. 愛心計分板
-function drawHeartScoreboard() {
-  push();
-  textAlign(CENTER, CENTER);
-  textFont("Arial Rounded MT Bold"); // 圓潤字體
-  textSize(24);
-  
-  // === 左邊：玩家分數 ===
-  fill(255, 100, 180);
-  text("Player ❤️", width * 0.2, height * 0.1);
-  for (let i = 0; i < 3; i++) {
-    if (i < playerScore) {
-      fill(255, 50, 150); // 實心粉愛心
-    } else {
-      fill(220, 220, 220); // 灰色心
-    }
-    drawHeartShape(width * 0.15 + (i * 40), height * 0.1, 20); // 繪製愛心形狀
-  }
-
-  // === 右邊：系統分數 ===
-  fill(255, 100, 180);
-  text("System ❤️", width * 0.8, height * 0.1);
-  for (let i = 0; i < 3; i++) {
-    if (i < computerScore) {
-      fill(255, 50, 150);
-    } else {
-      fill(220, 220, 220);
-    }
-    drawHeartShape(width * 0.75 + (i * 40), height * 0.1, 20);
-  }
-  pop();
-}
-
-// 3. 雲朵倒數與動態文字
-function drawCountdownUI(countdown) {
-  push();
-  textAlign(CENTER, CENTER);
-  textFont("Comic Sans MS"); // 軟綿綿字體
-  textSize(map(countdown, 3, 0, 150, 250)); // 倒數數字變大
-  
-  fill(255, 230, 255, 150); // 雲朵白
-  noStroke();
-  text(countdown + 1, width/2, height/2); // 顯示 3, 2, 1
-  pop();
-}
-
-// 4. 得分/失分動態貼圖結果
-function drawDreamyPKResult() {
-  push();
-  textAlign(CENTER, CENTER);
-  textSize(80);
-  textFont("Brush Script MT"); // 華麗少女字體
-  
-  if (lastRoundResult === "WIN") {
-    fill(255, 50, 150); // 熱情粉
-    text("YOU WIN! ✨", width/2, height/2);
-    // 飛舞愛心邏輯... (生成 particleSystem)
-    
-  } else if (lastRoundResult === "LOSE") {
-    fill(180, 180, 220); // 暗紫色
-    text("TRY AGAIN 💧", width/2, height/2);
-    // 飛舞泡泡邏輯...
-  } else {
-    fill(255, 200, 50); // 亮黃色
-    text("DRAW GAME", width/2, height/2);
-  }
-  pop();
-}
-
-// --- 輔助函數：畫一個愛心形狀 ---
-function drawHeartShape(x, y, size) {
-  beginShape();
-  vertex(x, y);
-  bezierVertex(x - size / 2, y - size / 2, x - size, y + size / 3, x, y + size);
-  bezierVertex(x + size, y + size / 3, x + size / 2, y - size / 2, x, y);
-  endShape(CLOSE);
-}
-
-// --- 輔助函數：畫一個雲朵字體 (需要另外安裝字體，這裡模擬用) ---
-function drawGameOverScreen() {
-  push();
-  background(255, 230, 245, 200); // 夢幻白
-  textAlign(CENTER, CENTER);
-  textSize(60);
-  textFont("Arial Rounded MT Bold");
-  
-  if (playerScore >= 3) {
-    fill(255, 50, 150);
-    text("👑 Final Victory! YOU WIN! 👑", width/2, height/2);
-  } else {
-    fill(180, 180, 220);
-    text("Oh No! Try Again! 💀", width/2, height/2);
-  }
-  textSize(20);
-  fill(150);
-  text("Tap screen to restart", width/2, height/2 + 80);
-  pop();
-}
-
-// --- 輔助函數：畫出畫面中央的提示文字 ---
-function drawPromptText(txt, col) {
-  push();
-  textAlign(CENTER, CENTER);
-  textSize(50);
-  textFont("Arial Rounded MT Bold");
-  fill(col);
-  // 加上白色發光增加夢幻感
-  drawingContext.shadowColor = color(255, 255, 255, 200);
-  drawingContext.shadowBlur = 15;
-  text(txt, width / 2, height / 2);
-  pop();
-}
-
-// --- 輔助函數：產生模擬的 PK 結果 ---
-function generatePKResult() {
-  // 隨機決定這回合的輸贏 (接上 AI 後可替換成真實的判斷邏輯)
-  lastRoundResult = random(["WIN", "LOSE", "TIE"]);
-  if (lastRoundResult === "WIN") playerScore++;
-  else if (lastRoundResult === "LOSE") computerScore++;
-}
-
-// 模擬 PK 邏輯 (接相機前用)
+// ==========================================
+// 4. 遊戲核心 PK 機制 (點擊滑鼠模擬)
+// ==========================================
 function mousePressed() {
+  // 如果在等待出拳，點一下滑鼠開始 3 秒倒數
   if (gameState === "WAITING") {
-    playerHandPose = "none";
-    detectionStartTime = millis();
+    // 隨機模擬玩家出了什麼（接上 AI 後會變成你手比的）
+    let choices = ["石頭", "剪刀", "布"];
+    playerChoice = random(choices);
+    
+    resultTimer = millis(); // 記錄倒數開始時間
     gameState = "COUNTDOWN";
-  } else if (gameState === "COUNTDOWN") {
-    // 模擬倒數結束，確認手勢
-    gameState = "PK_RESULT";
-  } else if (gameState === "GAMEOVER") {
+  } 
+  // 如果遊戲結束了，點一下畫面重新開始
+  else if (gameState === "GAMEOVER") {
     playerScore = 0;
     computerScore = 0;
     gameState = "WAITING";
   }
+}
+
+// 實際勝負計算
+function executePK() {
+  let choices = ["石頭", "剪刀", "布"];
+  computerChoice = random(choices); // 系統隨機出拳
+  
+  if (playerChoice === computerChoice) {
+    roundResult = "TIE";
+  } else if (
+    (playerChoice === "剪刀" && computerChoice === "布") ||
+    (playerChoice === "石頭" && computerChoice === "剪刀") ||
+    (playerChoice === "布" && computerChoice === "石頭")
+  ) {
+    roundResult = "WIN";
+    playerScore++;
+  } else {
+    roundResult = "LOSE";
+    computerScore++;
+  }
+  
+  resultTimer = millis(); // 重新計時，用來讓結果顯示 3 秒
+  gameState = "PK_RESULT";
+}
+
+// ==========================================
+// 5. 粉嫩少女風 視覺美化 Functions
+// ==========================================
+
+// 半透明粉紫遮罩
+function drawDreamyMask() {
+  push();
+  fill(255, 230, 245, 80); // 淡淡的粉紅薄紗感
+  noStroke();
+  rect(0, 0, width, height);
+  pop();
+}
+
+// 愛心計分板
+function drawHeartScoreboard() {
+  push();
+  textAlign(CENTER, CENTER);
+  rectMode(CENTER);
+  
+  // 左邊：Player
+  fill(255, 80, 150);
+  textSize(22);
+  text("Player ✨", width * 0.25, 60);
+  for (let i = 0; i < 3; i++) {
+    if (i < playerScore) fill(255, 50, 120); // 贏了是小桃紅心
+    else fill(200, 200, 210); // 沒得分是小灰心
+    drawHeartShape(width * 0.21 + (i * 40), 100, 20);
+  }
+
+  // 右邊：System
+  fill(160, 120, 255); // 系統用粉紫色
+  text("System 👾", width * 0.75, 60);
+  for (let i = 0; i < 3; i++) {
+    if (i < computerScore) fill(140, 80, 255);
+    else fill(200, 200, 210);
+    drawHeartShape(width * 0.71 + (i * 40), 100, 20);
+  }
+  pop();
+}
+
+// 畫愛心的數學公式
+function drawHeartShape(x, y, size) {
+  push();
+  translate(x, y - size/2);
+  beginShape();
+  vertex(0, 0);
+  bezierVertex(-size/2, -size/2, -size, size/3, 0, size);
+  bezierVertex(size, size/3, size/2, -size/2, 0, 0);
+  endShape(CLOSE);
+  pop();
+}
+
+// 中央提示文字
+function drawPromptText(txt, col, sz) {
+  push();
+  textAlign(CENTER, CENTER);
+  fill(col);
+  textSize(sz);
+  styleTextGlow(col); // 加上甜甜的文字發光
+  text(txt, width / 2, height / 2);
+  pop();
+}
+
+// PK 結果彈出動態字
+function drawPKResultUI() {
+  push();
+  textAlign(CENTER, CENTER);
+  
+  let timePassed = millis() - resultTimer;
+  let bounce = map(sin(timePassed * 0.005), -1, 1, 55, 65); // 讓字體有軟綿綿的微幅跳動感
+  
+  if (roundResult === "WIN") {
+    fill(255, 50, 120);
+    textSize(bounce + 10);
+    styleTextGlow(color(255, 150, 200));
+    text("⭐ ROUND WIN! ⭐", width / 2, height / 2 - 50);
+  } else if (roundResult === "LOSE") {
+    fill(120, 120, 200);
+    textSize(bounce);
+    text("加 油 唷 💖", width / 2, height / 2 - 50);
+  } else {
+    fill(255, 150, 0);
+    textSize(bounce);
+    text("平 手 ☁️", width / 2, height / 2 - 50);
+  }
+  
+  // 顯示雙方出了什麼
+  drawingContext.shadowBlur = 0;
+  fill(100, 80, 120);
+  textSize(24);
+  text(`你出了 [ ${playerChoice} ]  🎀  系統出了 [ ${computerChoice} ]`, width / 2, height / 2 + 40);
+  pop();
+}
+
+// 最終結束畫面
+function drawGameOverScreen() {
+  push();
+  fill(255, 245, 250, 230); // 鋪一層不透明白底
+  rect(0, 0, width, height);
+  
+  textAlign(CENTER, CENTER);
+  styleTextGlow(color(255, 100, 180));
+  
+  if (playerScore >= 3) {
+    fill(255, 50, 120);
+    textSize(50);
+    text("👑 恭喜獲勝！你是大贏家 👑", width / 2, height / 2 - 30);
+  } else {
+    fill(140, 120, 180);
+    textSize(50);
+    text("好可惜！再挑戰一次吧 🐾", width / 2, height / 2 - 30);
+  }
+  
+  drawingContext.shadowBlur = 0;
+  fill(120);
+  textSize(20);
+  text("點擊畫面任意地方重新開始", width / 2, height / 2 + 60);
+  pop();
+}
+
+// 少女風文字發光特效
+function styleTextGlow(col) {
+  drawingContext.shadowColor = col;
+  drawingContext.shadowBlur = 15;
+}
+
+// 當瀏覽器視窗縮放時，自動調整畫布
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
 }
