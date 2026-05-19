@@ -1,76 +1,104 @@
 // ==========================================
-// 1. 遊戲分數與狀態變數 (粉嫩少女風)
+// 1. 遊戲核心變數與 AI 模型設定
 // ==========================================
 let capture;
+let handpose;
+let predictions = []; // 儲存 AI 偵測到的手部所有關鍵點
+
 let playerScore = 0;
 let computerScore = 0;
 let winThreshold = 3;
 
-let gameState = "WAITING"; // WAITING, COUNTDOWN, PK_RESULT, GAMEOVER
+let gameState = "LOADING"; // LOADING, WAITING, COUNTDOWN, PK_RESULT, GAMEOVER
 let playerChoice = "";
 let computerChoice = "";
-let roundResult = ""; // WIN, LOSE, TIE
+let roundResult = "";
 let resultTimer = 0;
 
+// 倒數計時與穩定機制變數
+let currentDetectedPose = "none"; // 當前這幀辨識到的手勢
+let lastDetectedPose = "none";    // 上一幀辨識到的手勢
+let detectionStartTime = 0;       // 開始比出該手勢的時間點
+
 function setup() {
-  // 建立全螢幕畫布
   createCanvas(windowWidth, windowHeight);
   
-  // 初始化相機
+  // 建立相機捕捉
   capture = createCapture(VIDEO);
-  capture.size(640, 480); // 固定相機捕捉比例，等一下置中放大
-  capture.hide(); // 隱藏原本網頁底下的醜醜視訊框
+  capture.size(640, 480);
+  capture.hide();
+  
+  // 初始化 ml5.js Handpose 模型 (加入讀取成功的 callback)
+  handpose = ml5.handpose(capture, modelReady);
+  
+  // 讓 AI 持續監聽偵測結果
+  handpose.on("predict", results => {
+    predictions = results;
+  });
+}
+
+function modelReady() {
+  console.log("🌸 少女風 AI 手勢模型載入成功！");
+  gameState = "WAITING"; // 模型載入完畢，進入等待手勢狀態
 }
 
 function draw() {
   background(255, 240, 245); // 浪漫輕粉色背景
 
   // ==========================================
-  // 2. 鏡頭置中 + 鏡像翻轉 (解決相反問題)
+  // 2. 鏡頭置中 + 鏡像翻轉 (像照鏡子一樣自然)
   // ==========================================
   push();
-  // 將坐標系移動到畫面正中間
   translate(width / 2, height / 2);
-  // 關鍵：將 X 軸乘以 -1，達成水平翻轉（像照鏡子一樣自然）
-  scale(-1, 1); 
+  scale(-1, 1); // 水平翻轉
   
-  // 計算全螢幕等比例放大的寬高
-  let videoScale = max(width / capture.width, height / capture.height);
-  let vW = capture.width * videoScale;
-  let vH = capture.height * videoScale;
+  let videoScale = max(width / 640, height / 480);
+  let vW = 640 * videoScale;
+  let vH = 480 * videoScale;
   
-  // 加一層粉紫色夢幻濾鏡 (R, G, B)
-  tint(255, 200, 240); 
-  
-  // 繪製相機畫面 (因為前面 translate 了，這裡要在中心點 0,0 繪製)
+  tint(255, 210, 240); // 夢幻粉紫相機濾鏡
   imageMode(CENTER);
   image(capture, 0, 0, vW, vH);
   pop();
 
   // ==========================================
-  // 3. 遊戲 UI 與機制繪製
+  // 4. 遊戲核心邏輯控制與 UI 繪製
   // ==========================================
-  // 畫一層淡淡的漸層半透明遮罩，讓文字更清楚
-  drawDreamyMask();
+  drawDreamyMask();      // 淡淡的粉紅遮罩讓文字清晰
   
-  // 畫愛心計分板
-  drawHeartScoreboard();
+  // ==========================================
+  // 3. 在相機畫面上繪製【綠色骨架】(移至遮罩上方才不會被蓋住)
+  // ==========================================
+  push();
+  translate(width / 2, height / 2);
+  scale(-1, 1);
+  drawGreenSkeleton(vW, vH);
+  pop();
 
-  // 根據不同狀態跑機制
+  drawHeartScoreboard(); // 愛心計分板
+
+  // 執行手勢辨識數學邏輯
+  analyzeHandPose();
+
   switch (gameState) {
+    case "LOADING":
+      drawPromptText("🎀 載入 AI 手勢辨識中... 🎀", color(255, 80, 150), 36);
+      break;
+      
     case "WAITING":
-      drawPromptText("✨ 點擊畫面 模擬出拳 ✨\n(等接上 AI 後就會自動辨識喔！)", color(255, 80, 150), 32);
+      drawPromptText("✨ 請比出：石頭、剪刀 或 布 ✨", color(255, 80, 150), 32);
       break;
       
     case "COUNTDOWN":
-      // 模擬 3 秒倒數效果
-      let elapsedTime = (millis() - resultTimer) / 1000;
+      // 比出動作才開始辨識，計算過了幾秒
+      let elapsedTime = (millis() - detectionStartTime) / 1000;
       let countdown = 3 - floor(elapsedTime);
       
       if (countdown > 0) {
-        drawPromptText(`維持住手勢！ ${countdown} 💖`, color(255, 50, 120), 50);
+        drawPromptText(`偵測到 [${currentDetectedPose}]！\n請維持住 💖 ${countdown} 💖`, color(255, 50, 120), 45);
       } else {
-        // 倒數完畢，自動執行 PK
+        // 成功維持 3 秒，鎖定出拳，執行 PK
+        playerChoice = currentDetectedPose;
         executePK();
       }
       break;
@@ -78,7 +106,7 @@ function draw() {
     case "PK_RESULT":
       drawPKResultUI();
       
-      // 顯示 3 秒後看要下一局還是結束
+      // 結果顯示 3 秒後自動重置或結束
       if (millis() - resultTimer > 3000) {
         if (playerScore >= winThreshold || computerScore >= winThreshold) {
           gameState = "GAMEOVER";
@@ -95,30 +123,116 @@ function draw() {
 }
 
 // ==========================================
-// 4. 遊戲核心 PK 機制 (點擊滑鼠模擬)
+// 5. 綠色骨架繪製邏輯
 // ==========================================
-function mousePressed() {
-  // 如果在等待出拳，點一下滑鼠開始 3 秒倒數
-  if (gameState === "WAITING") {
-    // 隨機模擬玩家出了什麼（接上 AI 後會變成你手比的）
-    let choices = ["石頭", "剪刀", "布"];
-    playerChoice = random(choices);
+function drawGreenSkeleton(vW, vH) {
+  if (predictions.length > 0) {
+    let hand = predictions[0];
+    let landmarks = hand.landmarks;
+
+    push();
+    // 設定綠色霓虹科技感線條
+    stroke(0, 255, 128);
+    strokeWeight(4);
+    noFill();
     
-    resultTimer = millis(); // 記錄倒數開始時間
-    gameState = "COUNTDOWN";
-  } 
-  // 如果遊戲結束了，點一下畫面重新開始
-  else if (gameState === "GAMEOVER") {
-    playerScore = 0;
-    computerScore = 0;
-    gameState = "WAITING";
+    // 加上發光效果，讓骨架有科技霓虹感
+    drawingContext.shadowColor = color(0, 255, 128);
+    drawingContext.shadowBlur = 15;
+
+    // 依序連接五根手指的關節點
+    let fingers = [
+      [0, 1, 2, 3, 4],       // 大拇指
+      [0, 5, 6, 7, 8],       // 食指
+      [0, 9, 10, 11, 12],    // 中指
+      [0, 13, 14, 15, 16],   // 無名指
+      [0, 17, 18, 19, 20]    // 小拇指
+    ];
+
+    for (let finger of fingers) {
+      beginShape();
+      for (let idx of finger) {
+        // 配合 scale(-1, 1) 與 translate，重新轉換綠色骨架座標
+        let mapX = map(landmarks[idx][0], 0, 640, -vW/2, vW/2);
+        let mapY = map(landmarks[idx][1], 0, 480, -vH/2, vH/2);
+        vertex(mapX, mapY);
+      }
+      endShape();
+    }
+
+    // 畫出每個發光的綠色關鍵點圓圈
+    fill(200, 255, 220);
+    stroke(0, 255, 128);
+    strokeWeight(2);
+    for (let i = 0; i < landmarks.length; i++) {
+      let mapX = map(landmarks[i][0], 0, 640, -vW/2, vW/2);
+      let mapY = map(landmarks[i][1], 0, 480, -vH/2, vH/2);
+      ellipse(mapX, mapY, 10, 10);
+    }
+    pop();
   }
 }
 
-// 實際勝負計算
+// ==========================================
+// 6. 核心 AI 手勢辨識演算法（石頭、剪刀、布）
+// ==========================================
+function analyzeHandPose() {
+  if (gameState === "LOADING" || gameState === "PK_RESULT" || gameState === "GAMEOVER") return;
+
+  if (predictions.length > 0) {
+    let hand = predictions[0];
+    let landmarks = hand.landmarks;
+
+    // 依據手指末端關節相對於手掌內側關節的 Y 軸高度，判斷手指是否有伸直 (高度越小代表在越上方，即伸直)
+    let indexStraight = landmarks[8][1] < landmarks[6][1];
+    let middleStraight = landmarks[12][1] < landmarks[10][1];
+    let ringStraight = landmarks[16][1] < landmarks[14][1];
+    let pinkyStraight = landmarks[20][1] < landmarks[18][1];
+
+    // 石頭剪刀布演算法
+    if (indexStraight && middleStraight && !ringStraight && !pinkyStraight) {
+      currentDetectedPose = "剪刀";
+    } else if (indexStraight && middleStraight && ringStraight && pinkyStraight) {
+      currentDetectedPose = "布";
+    } else if (!indexStraight && !middleStraight && !ringStraight && !pinkyStraight) {
+      currentDetectedPose = "石頭";
+    } else {
+      currentDetectedPose = "none";
+    }
+
+    // --- 關鍵核心：比出動作才開始倒數三秒的邏輯 ---
+    if (currentDetectedPose !== "none") {
+      if (gameState === "WAITING") {
+        // 剛從沒比手勢變成「有比手勢」，啟動 3 秒倒數計時器
+        gameState = "COUNTDOWN";
+        lastDetectedPose = currentDetectedPose;
+        detectionStartTime = millis();
+      } else if (gameState === "COUNTDOWN" && currentDetectedPose !== lastDetectedPose) {
+        // 如果倒數中途換了別的手勢，計時器重算！
+        lastDetectedPose = currentDetectedPose;
+        detectionStartTime = millis();
+      }
+    } else {
+      // 手放開了或沒比好，退回等待狀態
+      if (gameState === "COUNTDOWN") {
+        gameState = "WAITING";
+      }
+    }
+  } else {
+    // 畫面上完全沒有手，如果本來在倒數就退回等待
+    if (gameState === "COUNTDOWN") {
+      gameState = "WAITING";
+    }
+    currentDetectedPose = "none";
+  }
+}
+
+// ==========================================
+// 7. PK 判斷與其餘少女風 UI 函數
+// ==========================================
 function executePK() {
   let choices = ["石頭", "剪刀", "布"];
-  computerChoice = random(choices); // 系統隨機出拳
+  computerChoice = random(choices);
   
   if (playerChoice === computerChoice) {
     roundResult = "TIE";
@@ -134,41 +248,34 @@ function executePK() {
     computerScore++;
   }
   
-  resultTimer = millis(); // 重新計時，用來讓結果顯示 3 秒
+  resultTimer = millis(); 
   gameState = "PK_RESULT";
 }
 
-// ==========================================
-// 5. 粉嫩少女風 視覺美化 Functions
-// ==========================================
-
-// 半透明粉紫遮罩
 function drawDreamyMask() {
   push();
-  fill(255, 230, 245, 80); // 淡淡的粉紅薄紗感
+  fill(255, 230, 245, 80);
   noStroke();
   rect(0, 0, width, height);
   pop();
 }
 
-// 愛心計分板
 function drawHeartScoreboard() {
   push();
   textAlign(CENTER, CENTER);
-  rectMode(CENTER);
   
-  // 左邊：Player
+  // Left: Player
   fill(255, 80, 150);
   textSize(22);
   text("Player ✨", width * 0.25, 60);
   for (let i = 0; i < 3; i++) {
-    if (i < playerScore) fill(255, 50, 120); // 贏了是小桃紅心
-    else fill(200, 200, 210); // 沒得分是小灰心
+    if (i < playerScore) fill(255, 50, 120);
+    else fill(200, 200, 210);
     drawHeartShape(width * 0.21 + (i * 40), 100, 20);
   }
 
-  // 右邊：System
-  fill(160, 120, 255); // 系統用粉紫色
+  // Right: System
+  fill(160, 120, 255);
   text("System 👾", width * 0.75, 60);
   for (let i = 0; i < 3; i++) {
     if (i < computerScore) fill(140, 80, 255);
@@ -178,7 +285,6 @@ function drawHeartScoreboard() {
   pop();
 }
 
-// 畫愛心的數學公式
 function drawHeartShape(x, y, size) {
   push();
   translate(x, y - size/2);
@@ -190,29 +296,25 @@ function drawHeartShape(x, y, size) {
   pop();
 }
 
-// 中央提示文字
 function drawPromptText(txt, col, sz) {
   push();
   textAlign(CENTER, CENTER);
   fill(col);
   textSize(sz);
-  styleTextGlow(col); // 加上甜甜的文字發光
+  drawingContext.shadowColor = col;
+  drawingContext.shadowBlur = 15;
   text(txt, width / 2, height / 2);
   pop();
 }
 
-// PK 結果彈出動態字
 function drawPKResultUI() {
   push();
   textAlign(CENTER, CENTER);
-  
-  let timePassed = millis() - resultTimer;
-  let bounce = map(sin(timePassed * 0.005), -1, 1, 55, 65); // 讓字體有軟綿綿的微幅跳動感
+  let bounce = map(sin(millis() * 0.005), -1, 1, 55, 65);
   
   if (roundResult === "WIN") {
     fill(255, 50, 120);
     textSize(bounce + 10);
-    styleTextGlow(color(255, 150, 200));
     text("⭐ ROUND WIN! ⭐", width / 2, height / 2 - 50);
   } else if (roundResult === "LOSE") {
     fill(120, 120, 200);
@@ -224,22 +326,17 @@ function drawPKResultUI() {
     text("平 手 ☁️", width / 2, height / 2 - 50);
   }
   
-  // 顯示雙方出了什麼
-  drawingContext.shadowBlur = 0;
   fill(100, 80, 120);
   textSize(24);
   text(`你出了 [ ${playerChoice} ]  🎀  系統出了 [ ${computerChoice} ]`, width / 2, height / 2 + 40);
   pop();
 }
 
-// 最終結束畫面
 function drawGameOverScreen() {
   push();
-  fill(255, 245, 250, 230); // 鋪一層不透明白底
+  fill(255, 245, 250, 240);
   rect(0, 0, width, height);
-  
   textAlign(CENTER, CENTER);
-  styleTextGlow(color(255, 100, 180));
   
   if (playerScore >= 3) {
     fill(255, 50, 120);
@@ -251,20 +348,21 @@ function drawGameOverScreen() {
     text("好可惜！再挑戰一次吧 🐾", width / 2, height / 2 - 30);
   }
   
-  drawingContext.shadowBlur = 0;
   fill(120);
   textSize(20);
-  text("點擊畫面任意地方重新開始", width / 2, height / 2 + 60);
+  text("點擊畫面任意地方重新開始遊戲", width / 2, height / 2 + 60);
   pop();
 }
 
-// 少女風文字發光特效
-function styleTextGlow(col) {
-  drawingContext.shadowColor = col;
-  drawingContext.shadowBlur = 15;
+// 結束重啟
+function mousePressed() {
+  if (gameState === "GAMEOVER") {
+    playerScore = 0;
+    computerScore = 0;
+    gameState = "WAITING";
+  }
 }
 
-// 當瀏覽器視窗縮放時，自動調整畫布
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
 }
